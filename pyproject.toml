@@ -41,3 +41,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = {find = {where = ["."], include = ["maru_lang*"]}}
 include-package-data = true
+
+[tool.setuptools.package-data]
+maru_lang = ["services/*.mjs"]

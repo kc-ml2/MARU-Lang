@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import unicodedata
 from pathlib import Path
 from unittest.mock import patch
 
@@ -97,6 +98,46 @@ class RipgrepSearchTests(unittest.TestCase):
     def test_exact_result_limit_is_not_truncated(self):
         result = self.search.find_files(self.root, name_glob='alpha.md', max_results=1)
         self.assertFalse(result.truncated)
+
+    def test_name_glob_normalizes_unicode_but_preserves_real_paths(self):
+        for filename in ("보고서.txt", unicodedata.normalize("NFD", "보고서.txt")):
+            (self.root / "docs" / filename).write_text("report")
+        expected = sorted(p.relative_to(self.root).as_posix()
+                          for p in (self.root / "docs").glob("*.txt")
+                          if p.name != "beta.txt")
+        for pattern in ("*보고서*", unicodedata.normalize("NFD", "*보고서*")):
+            for case_sensitive in (True, False):
+                with self.subTest(pattern=pattern, case_sensitive=case_sensitive):
+                    result = self.search.find_files(
+                        self.root, path="docs", name_glob=pattern,
+                        case_sensitive=case_sensitive,
+                    )
+                    self.assertEqual([r["path"] for r in result.results], expected)
+                    for item in result.results:
+                        self.assertEqual((self.root / item["path"]).read_text(), "report")
+
+    def test_name_glob_ignores_case_by_default_with_opt_in_sensitive_mode(self):
+        (self.root / "Report.TXT").write_text("report")
+        result = self.search.find_files(self.root, name_glob="*report*")
+        self.assertEqual(result.results, ({"path": "Report.TXT", "type": "file"},))
+        self.assertFalse(self.search.find_files(
+            self.root, name_glob="*report*", case_sensitive=True,
+        ).results)
+        self.assertTrue(self.search.find_files(
+            self.root, name_glob="Report.*", case_sensitive=True,
+        ).results)
+        # Path filters retain ripgrep semantics even with insensitive name matching.
+        self.assertFalse(self.search.find_files(
+            self.root, name_glob="*report*", include_globs=("*.txt",),
+        ).results)
+        self.assertFalse(self.search.find_files(
+            self.root, name_glob="*report*", exclude_globs=("*.TXT",),
+        ).results)
+
+    def test_name_glob_is_basename_only_and_requires_explicit_wildcards(self):
+        (self.root / "docs" / "Report.txt").write_text("report")
+        for pattern in ("report", "*docs*"):
+            self.assertFalse(self.search.find_files(self.root, name_glob=pattern).results)
 
     def test_missing_executable_fails_fast(self):
         with patch("maru_lang.services.search.shutil.which", return_value=None):

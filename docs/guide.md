@@ -24,11 +24,14 @@ sudo apt-get install -y ripgrep
 
 ## 2. Start PostgreSQL
 
-In `docker-compose.yaml`, replace `POSTGRES_PASSWORD: "CHANGE_ME"` with a strong
-password. `openssl rand -hex 32` generates a URL-safe value.
+Copy `.env.example` to `.env` and configure the database password, database URL,
+and signing key. `openssl rand -hex 32` generates a URL-safe secret.
+`compose.yml` reads these values from the private `.env` file.
 
 ```bash
-chmod 600 docker-compose.yaml
+cp .env.example .env
+chmod 600 .env
+# Edit .env before starting PostgreSQL.
 docker compose up -d postgres
 docker compose ps
 ```
@@ -41,9 +44,9 @@ Wait for `healthy`. For diagnostics: `docker compose logs --tail=50 postgres`.
 - Changing the Compose password does not update an already initialized DB.
 - Separate deployments need different volume names and host ports.
 
-Do not commit real passwords. You may keep a private Compose file outside Git
-and use `docker compose -f /path/docker-compose.yaml ...`, or optionally use
-`${POSTGRES_PASSWORD}` with a protected `.env`. Docker administrators can inspect
+Do not commit real passwords. Keep `.env` private and outside version control.
+For the full container deployment on port 7600, see [Docker setup](docker.md).
+Docker administrators can inspect
 container environment values. Back up the DB; a volume is not a backup.
 
 ## 3. Configure and run
@@ -194,35 +197,60 @@ storage registration/sharing operations; there is no external-path allowlist.
 - Back up PostgreSQL and managed files separately. Shared folders may include
   hidden credentials such as `.env`; do not expose sensitive directories.
 
+## User connection onboarding
+
+Operators install and configure MARU using this guide. End users do not install
+PostgreSQL or the server: send them the public `/onboarding.md` link on your MARU
+endpoint. Token emails now include that link, a safe agent prompt, manual connection
+settings, and first-use examples. The public document contains placeholders only,
+never credentials or user-specific data. Users enter tokens directly in client
+secret settings; they should not paste the entire invitation email into a chat.
+Token issuance, console output, and email failure behavior are unchanged.
+
 ## MCP tools and permissions
 
 | Tool | Purpose |
 | --- | --- |
-| `list_my_teams` | Discover teams and roles |
-| `get_team` | Inspect team details and members |
-| `get_my_team_permissions` | Inspect current permissions |
-| `add_team_member` | Add an existing user immediately (team admin) |
-| `list_storages` | List team-accessible storages |
-| `list_storage_tree` | Browse directories |
-| `find_storage_files` | Find filenames/globs |
-| `search_storage_text` | Search literal text or regex |
-| `stat_storage_path` | Inspect path metadata |
-| `get_file_download_url` | Generate a short-lived file link |
+| `browse_storage` | List user-accessible roots or browse one storage tree |
+| `find_storage` | Literal filename/content search, default both |
 
-Start with `list_my_teams`, then `list_storages`. Other tools require `team_id`;
-filesystem tools also require `storage_id`. Every operation checks current
-membership and storage access. Team admins have no server-wide privileges.
+Start with `browse_storage` without arguments. Select the returned storage ID;
+no team_id or user_id is accepted. Team membership and storage linkage are checked
+server-side on every operation. Shared storages are deduplicated. Team management
+remains in the HTTP API/operator CLI, not MCP.
 
-Personal teams cannot receive other members. Ownership does not bypass role
-checks, and owners cannot be removed through the member-removal API. Role changes
-and ownership transfer are not currently exposed. File uploads/edits are not
-implemented; operators place files in managed directories.
-
-MCP member addition needs no acceptance step; notification failure does not undo
-it. Tool approval hints are not server-enforced approval. Successful additions emit
-`maru.audit` INFO records; configure logging to retain their extra fields. This is
-not a durable audit ledger and does not record rejected attempts. Other team/storage
-mutations are HTTP-only, except external registration, which is CLI-only.
+`find_storage` accepts query, optional storage_id, search_in (filename/content/both),
+path, case_sensitive, include_globs, exclude_globs and max_results.
+Every result attempts to include a download URL with expiration, or an explicit
+unavailable reason. URLs are transient capabilities, not deterministic file data,
+and are never written to search diagnostics. For link renewal or exact lookup use
+storage_id + file_path instead of query (no search/filter options in exact mode).
+Filters: extensions (case-insensitive suffix OR), modified_from (inclusive),
+modified_before (exclusive), min_size_bytes/max_size_bytes (inclusive). Filters
+combine with AND and run before matching/result limits. File enumeration has no
+fixed count cap; search processes 128-path batches. Partial scopes return next_cursor
+for use with the same storage_id and query conditions. Resume is path-based on the
+live filesystem, not snapshot isolation. A stalled batch can return the same cursor;
+narrow the path/filters if it repeatedly fails. Timestamps require explicit timezones and refer to filesystem mtime,
+not creation time, frontmatter or original Notion edit dates. A missing storage_id
+searches accessible storages with a bounded work budget; skipped/error scopes are
+reported. Literal query text needs no glob wildcards. Filename matching normalizes
+Unicode; content matching does not. Supported text extensions are returned in
+content_scope; PDF/Office extraction and OCR are not supported. Frontmatter is raw
+text, not a special indexed field. Results include matched_in and match locations,
+not excerpts. include_content=true returns complete supported UTF-8 text in content.text,
+with content.source=original_text. It also works with file_path. Limits are 256 KiB
+per file and 1 MiB of raw text per response (JSON escaping can increase wire size).
+Text is never partially returned: check content.status for complete, too_large,
+response_budget_exceeded, unsupported, unsupported_encoding, binary, file_changed,
+or unavailable. Raw Markdown includes frontmatter. PDF/Office extraction is not yet
+implemented. Content is not saved in audit summaries or search diagnostics.
+max_results limits files, with at most three match locations per file. Additional
+matches set matches_truncated on that file without consuming other files' slots.
+byte_column refers to the original line. Content extension
+selection ignores case. Global truncated can still indicate candidate/output/time
+budgets or skipped storages; narrow the query if necessary.
+The old frontmatter database tables and operator command are retained but unused by MCP.
 
 ## Search and downloads
 

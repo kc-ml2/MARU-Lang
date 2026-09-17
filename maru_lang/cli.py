@@ -43,6 +43,20 @@ def parser() -> argparse.ArgumentParser:
     commands = admin.add_subparsers(dest='command', required=True)
     commands.add_parser('list-teams')
     commands.add_parser('list-storages')
+    extract = commands.add_parser('extract-file')
+    extract.add_argument('--storage-id', required=True)
+    extract.add_argument('--path', required=True)
+    extract.add_argument('--ocr', action='store_true', help='Offline PDF OCR fallback when parsing reports needs_ocr')
+    extract.add_argument('--kordoc-package', type=Path)
+    batch = commands.add_parser('extract-storage')
+    target = batch.add_mutually_exclusive_group(required=True)
+    target.add_argument('--storage-id')
+    target.add_argument('--all', action='store_true')
+    batch.add_argument('--dry-run', action='store_true')
+    batch.add_argument('--ocr', action='store_true')
+    batch.add_argument('--kordoc-package', type=Path)
+    sync = commands.add_parser('sync-metadata')
+    sync.add_argument('--storage-id', required=True)
     register = commands.add_parser('register-external')
     register.add_argument('--path', type=Path, required=True)
     register.add_argument('--name', required=True)
@@ -57,7 +71,9 @@ def parser() -> argparse.ArgumentParser:
 async def run(args) -> object:
     settings = Settings.from_env(args.config)
     # CLI does not run application startup provisioning or start MCP.
-    async with database_context(settings.database_url):
+    async with database_context(settings.database_url, generate_schemas=(
+        args.entry == 'admin' and args.command == 'sync-metadata'
+    )):
         if args.entry == 'add':
             user, result = await add_user(settings, args.email, args.team, args.role)
             if result['member_created'] or args.issue_token:
@@ -78,6 +94,34 @@ async def run(args) -> object:
             return await ApiToken.filter(user=user).order_by('id').values(
                 'id', 'created_at', 'expires_at', 'revoked_at'
             )
+        if args.command in ('extract-file', 'extract-storage'):
+            package = args.kordoc_package or settings.kordoc_package
+            if package is None and not getattr(args, 'dry_run', False):
+                raise ValueError('Set extraction.kordoc_package in YAML or --kordoc-package')
+            package = package.resolve() if package else None
+        if args.command == 'extract-storage':
+            from maru_lang.services.extraction_batch import extract_storages
+            storages = await (SourceStorage.all() if args.all else
+                              SourceStorage.filter(id=args.storage_id)).order_by('id')
+            if not storages:
+                raise ValueError('No matching storages')
+            return await extract_storages(settings, storages, package,
+                                         dry_run=args.dry_run, ocr=args.ocr)
+        if args.command == 'extract-file':
+            from maru_lang.services.extraction import extract
+            from maru_lang.utils.file_storage import get_storage_dir
+            storage = await SourceStorage.get(id=args.storage_id)
+            root = get_storage_dir(settings.filesystem_root, storage)
+            from maru_lang.services.extraction_cache import cache_root, publish_pointer
+            cache = cache_root(settings.filesystem_root)
+            result = await asyncio.to_thread(extract, root, storage.id, args.path,
+                                            cache, package, args.ocr)
+            if result['status'] in ('ready', 'no_text', 'needs_ocr') and 'cache_key' in result:
+                await asyncio.to_thread(publish_pointer, cache, storage.id, root, args.path, result['cache_key'])
+            return {'storage_id': storage.id, 'path': args.path, **result}
+        if args.command == 'sync-metadata':
+            from maru_lang.services.metadata_index import sync_metadata
+            return await sync_metadata(settings.filesystem_root, args.storage_id)
         if args.command == 'list-teams':
             return await Team.all().order_by('id').values('id', 'name', 'is_personal')
         if args.command == 'list-storages':

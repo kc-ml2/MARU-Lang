@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+from maru_lang.services.onboarding import onboarding_document
 
 from maru_lang.api.endpoints.files import router as files_router
 from maru_lang.api.endpoints.storages import router as storages_router
@@ -78,6 +80,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "regex_supported": True,
             },
         }
+
+    @app.get("/onboarding.md", response_class=PlainTextResponse)
+    async def onboarding():
+        return PlainTextResponse(onboarding_document(resolved_settings.public_url),
+                                 media_type="text/markdown")
 
     app.include_router(teams_router)
     app.include_router(storages_router)

@@ -26,3 +26,7 @@ server:
 #   port: 587
 #   username: maru@example.com
 #   password: CHANGE_ME
+
+# Optional operator extraction jobs (Node/kordoc must be installed separately):
+# extraction:
+#   kordoc_package: /absolute/parser/node_modules/kordoc

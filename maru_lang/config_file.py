@@ -16,6 +16,7 @@ SECTIONS = {
         "public_url": "PUBLIC_URL",
         "download_url_expire_seconds": "DOWNLOAD_URL_EXPIRE_SECONDS",
     },
+    "extraction": {"kordoc_package": "KORDOC_PACKAGE"},
     "smtp": {"host": "SMTP_HOST", "port": "SMTP_PORT",
              "username": "SMTP_USERNAME", "password": "SMTP_PASSWORD",
              "template_dir": "EMAIL_TEMPLATE_DIR"},

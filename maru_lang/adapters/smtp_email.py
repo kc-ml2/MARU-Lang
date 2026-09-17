@@ -5,6 +5,7 @@ import asyncio
 import logging
 import smtplib
 from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from pathlib import Path
 
 from maru_lang.adapters.email_templates import get_template
@@ -30,8 +31,13 @@ class SMTPEmailService:
         self.password = password
         self.template_dir = template_dir
 
-    def _send(self, recipient: str, subject: str, body: str) -> bool:
-        message = MIMEText(body, "plain", "utf-8")
+    def _send(self, recipient: str, subject: str, body: str, html: str | None = None) -> bool:
+        if html is None:
+            message = MIMEText(body, "plain", "utf-8")
+        else:
+            message = MIMEMultipart("alternative")
+            message.attach(MIMEText(body, "plain", "utf-8"))
+            message.attach(MIMEText(html, "html", "utf-8"))
         message["From"] = self.username
         message["To"] = recipient
         message["Subject"] = subject
@@ -49,16 +55,10 @@ class SMTPEmailService:
     async def send_api_token(
         self, recipient: str, token: str, endpoint: str, expires_at: str
     ) -> bool:
-        body = (
-            f"Your MARU API token\n\nMCP URL: {endpoint}\n"
-            f"Transport: Streamable HTTP\nAuthorization: Bearer {token}\n"
-            f"Expires: {expires_at}\n\n"
-            "Keep this token private. Anyone holding it can access MARU as you.\n"
-            "Contact your operator to revoke or replace it."
-        )
-        return await asyncio.to_thread(
-            self._send, recipient, "Your MARU connection token", body
-        )
+        from maru_lang.services.connection_mail import connection_email, connection_email_html
+        subject, body = connection_email(token, endpoint, expires_at)
+        html = connection_email_html(token, endpoint, expires_at)
+        return await asyncio.to_thread(self._send, recipient, subject, body, html)
 
     async def send_notification(
         self, recipient: str, team_name: str, inviter_name: str

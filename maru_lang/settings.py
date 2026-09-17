@@ -24,6 +24,7 @@ class Settings:
     smtp_username: str | None = None
     smtp_password: str | None = None
     email_template_dir: Path | None = None
+    kordoc_package: Path | None = None
 
     @classmethod
     def from_env(cls, config_path: str | Path | None = None) -> "Settings":
@@ -84,6 +85,7 @@ class Settings:
         if public_url_parts.scheme not in {"http", "https"} or not public_url_parts.netloc:
             raise RuntimeError("MARU_PUBLIC_URL must be an absolute HTTP(S) URL")
         return cls(
+            kordoc_package=Path(values['MARU_KORDOC_PACKAGE']).expanduser() if values.get('MARU_KORDOC_PACKAGE') else None,
             database_url=database_url,
             secret_key=secret_key,
             filesystem_root=root,
