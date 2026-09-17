@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!pyproject.toml
+!README.md
+!LICENSE
+!maru_lang/
+!maru_lang/**
+**/__pycache__/
+**/*.pyc

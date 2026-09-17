@@ -1,0 +1,28 @@
+# New Docker installation: copy to config.yaml, chmod 600, and edit secrets.
+# Existing host installation: use a separate private config file; do not overwrite it.
+database:
+  # Match POSTGRES_PASSWORD in .env; URL-encode special characters here.
+  url: postgresql://maru:CHANGE_ME@postgres:5432/maru
+
+auth:
+  # Generate with: openssl rand -hex 32
+  secret_key: REPLACE_WITH_A_RANDOM_SECRET_AT_LEAST_32_CHARACTERS
+
+filesystem:
+  root: /var/lib/maru/files
+  delete_files_on_team_delete: false
+
+server:
+  public_url: http://localhost:7600
+  download_url_expire_seconds: 300
+
+# Optional connection emails:
+# smtp:
+#   host: smtp.example.com
+#   port: 587
+#   username: maru@example.com
+#   password: CHANGE_ME
+
+# Optional operator extraction jobs (Node/kordoc must be installed separately):
+# extraction:
+#   kordoc_package: /absolute/parser/node_modules/kordoc

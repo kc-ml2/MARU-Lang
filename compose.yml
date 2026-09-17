@@ -1,0 +1,44 @@
+# Configure config.yaml for Docker; .env holds the PostgreSQL password only.
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: maru
+      POSTGRES_DB: maru
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - maru-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maru -d maru"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  maru:
+    build: .
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "serve", "--host", "0.0.0.0", "--port", "7600"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${MARU_HTTP_PORT:-7600}:7600"
+    volumes:
+      - type: bind
+        source: ${MARU_CONFIG_FILE:-./config.yaml}
+        target: /app/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - maru-files:/var/lib/maru/files
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  maru-postgres-data:
+    name: maru-postgres-data
+  maru-files:
