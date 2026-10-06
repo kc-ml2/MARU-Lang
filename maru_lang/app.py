@@ -9,6 +9,7 @@ from fastapi.responses import PlainTextResponse
 from maru_lang.services.onboarding import onboarding_document
 
 from maru_lang.api.endpoints.files import router as files_router
+from maru_lang.api.endpoints.provisioning import router as provisioning_router
 from maru_lang.api.endpoints.storages import router as storages_router
 from maru_lang.api.endpoints.teams import router as teams_router
 from maru_lang.context import AppContext
@@ -86,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return PlainTextResponse(onboarding_document(resolved_settings.public_url),
                                  media_type="text/markdown")
 
+    app.include_router(provisioning_router)
     app.include_router(teams_router)
     app.include_router(storages_router)
     app.include_router(files_router)

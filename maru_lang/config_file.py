@@ -5,6 +5,7 @@ import yaml
 
 SECTIONS = {
     "database": {"url": "DATABASE_URL"},
+    "provisioning": {"key": "PROVISIONING_KEY"},
     "auth": {key: key.upper() for key in (
         "secret_key", "allowed_domains",
     )},

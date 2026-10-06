@@ -114,6 +114,9 @@ flags: `--host` and `--port`. Direct Uvicorn factory execution remains supported
 
 ## 4. Register users and connect MCP
 
+For automatic registration from a trusted same-host backend after email verification,
+see [Backend provisioning](backend-provisioning.md).
+
 ```bash
 maru add ji@kc-ml2.com -t ml2 -r admin
 maru add colleague@kc-ml2.com -t ml2 -r member

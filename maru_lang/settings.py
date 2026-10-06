@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,6 +25,11 @@ class Settings:
     smtp_password: str | None = None
     email_template_dir: Path | None = None
     kordoc_package: Path | None = None
+    provisioning_key: str | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.provisioning_key and (len(self.provisioning_key) < 32 or self.provisioning_key == self.secret_key):
+            raise ValueError("Provisioning key must be distinct from auth.secret_key and at least 32 characters")
 
     @classmethod
     def from_env(cls, config_path: str | Path | None = None) -> "Settings":
@@ -85,6 +90,7 @@ class Settings:
         if public_url_parts.scheme not in {"http", "https"} or not public_url_parts.netloc:
             raise RuntimeError("MARU_PUBLIC_URL must be an absolute HTTP(S) URL")
         return cls(
+            provisioning_key=values.get("MARU_PROVISIONING_KEY") or None,
             kordoc_package=Path(values['MARU_KORDOC_PACKAGE']).expanduser() if values.get('MARU_KORDOC_PACKAGE') else None,
             database_url=database_url,
             secret_key=secret_key,
