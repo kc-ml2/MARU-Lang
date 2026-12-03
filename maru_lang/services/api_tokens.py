@@ -40,8 +40,7 @@ async def authenticate_token(token: str) -> ApiToken | None:
         return None
     if record.expires_at is not None and record.expires_at <= datetime.now(timezone.utc):
         return None
-    if not await User.exists(id=record.user_id):
-        return None
+    # Tokens cascade-delete with their user, so no extra existence query is needed.
     return record
 
 
