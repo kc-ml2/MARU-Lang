@@ -1,6 +1,4 @@
-"""
-Team management service
-"""
+"""Team lifecycle, membership and permission reporting."""
 import asyncio
 import logging
 from typing import Optional
@@ -36,9 +34,7 @@ class TeamDeletionPendingError(Exception):
 
 
 async def list_teams_by_user(user: User) -> list[dict]:
-    """
-    User가 속한 Team 목록을 역할 정보와 함께 조회
-    """
+    """List the teams a user belongs to, with the user's role."""
     memberships = await TeamMember.filter(user=user).select_related("team").order_by("team_id")
     return [
         {
@@ -55,10 +51,7 @@ async def list_teams_by_user(user: User) -> list[dict]:
 
 
 async def get_team_detail(team_id: int, user: User) -> dict:
-    """
-    Team 상세 조회: 멤버와 접근 가능한 스토리지 수
-    해당 팀의 멤버만 조회 가능
-    """
+    """Return team members and the number of connected storages (members only)."""
     await require_team_member(team_id, user)
 
     team = await Team.get(id=team_id)
@@ -123,12 +116,9 @@ async def get_team_permissions(team_id: int, user: User) -> dict:
 async def create_team(
     root: Path, name: str, creator: User, description: Optional[str] = None
 ) -> Team:
-    """
-    새 팀 생성. 생성자는 자동으로 admin.
-    동일 이름 중복 방지.
-    """
+    """Create a collaboration team; the creator becomes its admin."""
     if await Team.exists(name=name):
-        raise ValueError(f"'{name}' 팀이 이미 존재합니다")
+        raise ValueError(f"Team '{name}' already exists")
 
     team = await Team.create(
         name=name, description=description, manager=creator, is_personal=False
@@ -150,10 +140,10 @@ async def delete_team(
     """Delete an unshared collaboration team and optionally its source files."""
     team = await Team.get_or_none(id=team_id)
     if team is None:
-        raise LookupError("팀을 찾을 수 없습니다")
+        raise LookupError("Team not found")
     await require_team_admin(team_id, requester)
     if team.is_personal:
-        raise PermissionError("개인 공간은 삭제할 수 없습니다")
+        raise PermissionError("Personal workspaces cannot be deleted")
 
     # An owned storage must outlive every team connected to it. Check this
     # before deleting files so a rejected team deletion is non-destructive.
@@ -166,7 +156,7 @@ async def delete_team(
         ).exists()
         if shared:
             raise TeamDeletionPendingError(
-                "다른 팀에 연결된 스토리지를 먼저 연결 해제해주세요"
+                "Disconnect storages shared with other teams first"
             )
 
     if delete_files:
@@ -186,25 +176,23 @@ async def invite_member(
     settings: Settings,
     email_service: Optional[EmailService] = None,
 ) -> dict:
-    """
-    가입된 사용자를 이메일로 팀에 추가한다. admin만 가능하다.
+    """Add an existing user to a team by email (admins only).
 
-    초대는 이메일만 받는다. 표시명(User.name)은 각 사용자가 본인 닉네임으로
-    직접 설정하는 전역 값이므로, 초대가 기존 사용자의 이름을 덮어쓰지 않는다
-    (덮어쓰면 그 사용자가 속한 다른 팀에서도 이름이 바뀌는 버그가 됨).
+    Invitations never touch the global display name: it belongs to the user and
+    changing it here would rename them in every other team.
     """
     await require_team_admin(team_id, inviter)
 
     if not settings.is_domain_allowed(email):
-        raise ValueError("허용되지 않은 이메일 도메인입니다")
+        raise ValueError("Email domain is not allowed")
 
     team = await Team.get(id=team_id)
     if team.is_personal:
-        raise PermissionError("개인 공간에는 멤버를 추가할 수 없습니다")
+        raise PermissionError("Personal workspaces cannot have additional members")
     target_user = await User.get_or_none(email=email)
 
     if target_user is None:
-        raise ValueError("가입한 사용자만 팀에 초대할 수 있습니다")
+        raise ValueError("Only registered users can be added to a team")
 
     member_role = TeamRole.MEMBER
     try:
@@ -212,7 +200,7 @@ async def invite_member(
             user=target_user, team_id=team_id, role=member_role
         )
     except IntegrityError:
-        raise ValueError("이미 팀에 속한 멤버입니다")
+        raise ValueError("User is already a member of this team")
 
     audit_logger.info(
         "team.member.added",
@@ -240,27 +228,25 @@ async def invite_member(
 
 
 async def remove_member(team_id: int, user_id: int, requester: User) -> None:
-    """
-    팀에서 멤버 제거. admin만 가능. 최소 1명의 admin 유지.
-    """
+    """Remove a member (admins only), keeping the owner and one admin."""
     await require_team_admin(team_id, requester)
 
     team = await Team.get(id=team_id)
     if team.manager_id == user_id:
-        raise PermissionError("팀 소유자는 제거할 수 없습니다")
+        raise PermissionError("The team owner cannot be removed")
     if requester.id == user_id:
-        raise PermissionError("본인을 제거할 수 없습니다")
+        raise PermissionError("You cannot remove yourself")
 
     membership = await TeamMember.get_or_none(team_id=team_id, user_id=user_id)
     if not membership:
-        raise ValueError("해당 멤버를 찾을 수 없습니다")
+        raise ValueError("Member not found")
 
-    # admin 제거 시 최소 1명 유지 체크
+    # Removing the last admin would leave the team unmanageable.
     if membership.role == TeamRole.ADMIN:
         admin_count = await TeamMember.filter(
             team_id=team_id, role=TeamRole.ADMIN
         ).count()
         if admin_count <= 1:
-            raise PermissionError("팀에 최소 1명의 admin이 필요합니다")
+            raise PermissionError("A team must keep at least one admin")
 
     await membership.delete()

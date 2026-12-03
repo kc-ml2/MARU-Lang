@@ -38,7 +38,7 @@ async def authorized_storage_root(
         team_id=team_id, storage_id=storage_id
     ).select_related("storage")
     if link is None:
-        raise PermissionError("해당 팀은 스토리지에 접근할 수 없습니다")
+        raise PermissionError("This team has no access to the storage")
     storage: SourceStorage = link.storage
     return get_storage_dir(filesystem_root, storage).resolve(strict=True)
 

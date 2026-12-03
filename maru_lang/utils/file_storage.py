@@ -30,7 +30,7 @@ def get_storage_dir(root: Path, storage) -> Path:
         return get_source_storage_dir(root, storage.id)
     if storage.owner_type == StorageOwnerType.SYSTEM and storage.system_key:
         return root / "system" / storage.system_key
-    raise ValueError("유효하지 않은 스토리지입니다")
+    raise ValueError("Invalid storage")
 
 
 def provision_source_storage(root: Path, storage_id: str) -> Path:
@@ -39,7 +39,7 @@ def provision_source_storage(root: Path, storage_id: str) -> Path:
     storage_dir.parent.mkdir(parents=True, exist_ok=True)
     storage_dir.mkdir(exist_ok=True)
     if not storage_dir.is_dir() or storage_dir.is_symlink():
-        raise ValueError("원본 저장소 경로가 안전한 디렉터리가 아닙니다")
+        raise ValueError("Storage path is not a safe directory")
     return storage_dir
 
 
@@ -49,8 +49,8 @@ def remove_source_storage(root: Path, storage_id: str) -> bool:
         return False
     storage_root = get_team_storage_root(root)
     if storage_dir.parent.resolve() != storage_root.resolve():
-        raise ValueError("잘못된 원본 스토리지 경로입니다")
+        raise ValueError("Invalid storage path")
     if not storage_dir.is_dir() or storage_dir.is_symlink():
-        raise ValueError("원본 스토리지 경로가 디렉터리가 아닙니다")
+        raise ValueError("Storage path is not a directory")
     shutil.rmtree(storage_dir)
     return True

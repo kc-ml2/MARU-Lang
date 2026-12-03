@@ -62,9 +62,9 @@ async def connect_storage(
     """Connect storage read-only; requester must admin both owner and target."""
     storage = await SourceStorage.get_or_none(id=storage_id)
     if storage is None:
-        raise LookupError("스토리지를 찾을 수 없습니다")
+        raise LookupError("Storage not found")
     if storage.owner_type != StorageOwnerType.TEAM:
-        raise PermissionError("시스템 스토리지는 자동 연결만 허용됩니다")
+        raise PermissionError("System storages can only be attached automatically")
     assert storage.owner_team_id is not None
     await require_team_admin(storage.owner_team_id, requester)
     await require_team_admin(target_team_id, requester)
@@ -80,11 +80,11 @@ async def disconnect_storage(
     """Remove a team's read-only access without touching shared documents."""
     storage = await SourceStorage.get_or_none(id=storage_id)
     if storage is None:
-        raise LookupError("스토리지를 찾을 수 없습니다")
+        raise LookupError("Storage not found")
     if storage.owner_type == StorageOwnerType.SYSTEM:
-        raise PermissionError("시스템 스토리지 연결은 해제할 수 없습니다")
+        raise PermissionError("System storage links cannot be removed")
     if storage.owner_team_id == team_id:
-        raise ValueError("소유 팀은 스토리지 연결을 해제할 수 없습니다")
+        raise ValueError("The owning team cannot disconnect its storage")
     await require_team_admin(team_id, requester)
     assert storage.owner_team_id is not None
     await require_team_admin(storage.owner_team_id, requester)
@@ -100,14 +100,14 @@ async def delete_source_storage(
     """Delete an unshared storage owned by requester's admin team."""
     storage = await SourceStorage.get_or_none(id=storage_id)
     if storage is None:
-        raise LookupError("스토리지를 찾을 수 없습니다")
+        raise LookupError("Storage not found")
     if storage.owner_type != StorageOwnerType.TEAM:
-        raise PermissionError("시스템 스토리지는 삭제할 수 없습니다")
+        raise PermissionError("System storages cannot be deleted")
     assert storage.owner_team_id is not None
     await require_team_admin(storage.owner_team_id, requester)
     if await TeamStorageLink.filter(storage_id=storage_id).exclude(
         team_id=storage.owner_team_id
     ).exists():
-        raise ValueError("연결된 팀이 있는 스토리지는 삭제할 수 없습니다")
+        raise ValueError("A storage linked to another team cannot be deleted")
     await asyncio.to_thread(remove_source_storage, root, storage_id)
     await storage.delete()

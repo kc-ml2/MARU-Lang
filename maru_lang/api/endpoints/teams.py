@@ -26,13 +26,13 @@ router = APIRouter(prefix="/teams", tags=["Teams"])
 
 @router.get("", response_model=list[TeamSummaryResponse])
 async def get_my_teams(user=Depends(get_user)):
-    """로그인한 사용자가 속한 팀 목록 조회"""
+    """List the teams the authenticated user belongs to."""
     return await list_teams_by_user(user)
 
 
 @router.get("/{team_id}", response_model=TeamDetailResponse)
 async def get_team(team_id: int, user=Depends(get_user)):
-    """팀 상세 조회 (멤버 + 폴더)"""
+    """Return team members and connected storages."""
     try:
         return await get_team_detail(team_id, user)
     except PermissionError as e:
@@ -45,7 +45,7 @@ async def create_new_team(
     user=Depends(get_user),
     context: AppContext = Depends(get_app_context),
 ):
-    """새 팀 생성 (생성자는 자동 admin)"""
+    """Create a team; the creator becomes admin."""
     try:
         team = await create_team(
             context.settings.filesystem_root, request.name, user, request.description
@@ -64,7 +64,7 @@ async def delete_team_endpoint(
     user=Depends(get_user),
     context: AppContext = Depends(get_app_context),
 ):
-    """팀 삭제 (admin 만 가능; 하드 삭제)"""
+    """Delete a team (admins only; hard delete)."""
     try:
         await delete_team(
             context.settings.filesystem_root,
@@ -89,7 +89,7 @@ async def invite_team_member(
     user=Depends(get_user),
     context: AppContext = Depends(get_app_context),
 ):
-    """팀에 멤버 초대 (admin만 가능)"""
+    """Invite a registered user to the team (admins only)."""
     try:
         return await invite_member(
             team_id,
@@ -106,7 +106,7 @@ async def invite_team_member(
 
 @router.delete("/{team_id}/members/{user_id}", status_code=204)
 async def remove_team_member(team_id: int, user_id: int, user=Depends(get_user)):
-    """팀에서 멤버 제거 (admin만 가능)"""
+    """Remove a team member (admins only)."""
     try:
         await remove_member(team_id, user_id, user)
     except PermissionError as e:

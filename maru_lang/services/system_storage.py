@@ -33,11 +33,11 @@ async def provision_system_storage(root: Path, storage: SourceStorage) -> Path:
         or storage.owner_team_id is not None
         or not storage.system_key
     ):
-        raise ValueError("유효하지 않은 시스템 스토리지입니다")
+        raise ValueError("Invalid system storage")
     path = root / "system" / storage.system_key
     path.mkdir(parents=True, exist_ok=True)
     if path.is_symlink() or not path.is_dir():
-        raise ValueError("시스템 스토리지 경로가 안전한 디렉터리가 아닙니다")
+        raise ValueError("System storage path is not a safe directory")
     return path
 
 
