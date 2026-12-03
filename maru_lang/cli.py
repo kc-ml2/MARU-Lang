@@ -55,6 +55,10 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument('--dry-run', action='store_true')
     batch.add_argument('--ocr', action='store_true')
     batch.add_argument('--kordoc-package', type=Path)
+    prune = commands.add_parser('prune-audit',
+                                help='Delete MCP audit events older than --days')
+    prune.add_argument('--days', type=int, default=30)
+    prune.add_argument('--dry-run', action='store_true')
     sync = commands.add_parser('sync-metadata')
     sync.add_argument('--storage-id', required=True)
     register = commands.add_parser('register-external')
@@ -122,6 +126,9 @@ async def run(args) -> object:
                                        size=result.get('source_size'),
                                        modified_at_ns=result.get('source_modified_at_ns'))
             return {'storage_id': storage.id, 'path': args.path, **result}
+        if args.command == 'prune-audit':
+            from maru_lang.services.audit import prune
+            return await prune(args.days, dry_run=args.dry_run)
         if args.command == 'sync-metadata':
             from maru_lang.services.metadata_index import sync_metadata
             return await sync_metadata(settings.filesystem_root, args.storage_id)

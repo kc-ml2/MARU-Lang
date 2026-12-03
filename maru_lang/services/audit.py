@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from maru_lang.core.relation_db.models.audit import McpAuditEvent
@@ -42,6 +43,20 @@ def summary(result):
         if len(output[collection]) < len(items):
             output['log_truncated'] = True
     return output
+
+
+async def prune(days: int, *, dry_run: bool = False) -> dict:
+    """Delete audit events older than ``days``; operators run this on a schedule."""
+    if days < 1:
+        raise ValueError('days must be at least 1')
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    stale = McpAuditEvent.filter(occurred_at__lt=cutoff)
+    matched = await stale.count()
+    if not dry_run and matched:
+        await stale.delete()
+    return {'older_than_days': days, 'cutoff': cutoff.isoformat(),
+            'matched': matched, 'deleted': 0 if dry_run else matched,
+            'dry_run': dry_run}
 
 
 async def record(event, **fields):

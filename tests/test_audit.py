@@ -32,3 +32,27 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         with patch('maru_lang.services.audit.McpAuditEvent.create', new_callable=AsyncMock,
                    side_effect=RuntimeError('secret')):
             await record('tool_completed')
+
+
+class AuditRetentionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prune_removes_only_old_events(self):
+        from datetime import datetime, timedelta, timezone
+        from maru_lang.core.relation_db.connection import database_context
+        from maru_lang.core.relation_db.models.audit import McpAuditEvent
+        from maru_lang.services.audit import prune
+
+        async with database_context('sqlite://:memory:', generate_schemas=True):
+            old = await McpAuditEvent.create(event='tool_completed', request_id='a' * 32,
+                                             result_summary={})
+            await McpAuditEvent.filter(id=old.id).update(
+                occurred_at=datetime.now(timezone.utc) - timedelta(days=40))
+            await McpAuditEvent.create(event='tool_completed', request_id='b' * 32,
+                                       result_summary={})
+            dry = await prune(30, dry_run=True)
+            self.assertEqual((dry['matched'], dry['deleted']), (1, 0))
+            self.assertEqual(await McpAuditEvent.all().count(), 2)
+            result = await prune(30)
+            self.assertEqual((result['matched'], result['deleted']), (1, 1))
+            self.assertEqual(await McpAuditEvent.all().count(), 1)
+            with self.assertRaises(ValueError):
+                await prune(0)

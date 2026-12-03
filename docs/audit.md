@@ -26,8 +26,15 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT 50;
 ```
 
-Recommended retention: 30 days. Until a scheduler is configured, operators must
-periodically execute:
+Recommended retention: 30 days. Until a scheduler is configured, run the
+operator command periodically (it uses the same database credentials as `maru`):
+
+```bash
+maru admin prune-audit --days 30 --dry-run   # count first
+maru admin prune-audit --days 30
+```
+
+Equivalent SQL for external schedulers:
 
 ```sql
 DELETE FROM mcp_audit_event WHERE occurred_at < NOW() - INTERVAL '30 days';
