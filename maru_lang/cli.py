@@ -117,7 +117,10 @@ async def run(args) -> object:
             result = await asyncio.to_thread(extract, root, storage.id, args.path,
                                             cache, package, args.ocr)
             if result['status'] in ('ready', 'no_text', 'needs_ocr') and 'cache_key' in result:
-                await asyncio.to_thread(publish_pointer, cache, storage.id, root, args.path, result['cache_key'])
+                await asyncio.to_thread(publish_pointer, cache, storage.id, root, args.path,
+                                       result['cache_key'],
+                                       size=result.get('source_size'),
+                                       modified_at_ns=result.get('source_modified_at_ns'))
             return {'storage_id': storage.id, 'path': args.path, **result}
         if args.command == 'sync-metadata':
             from maru_lang.services.metadata_index import sync_metadata

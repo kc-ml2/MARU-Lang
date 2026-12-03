@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from maru_lang.services.extraction import source_bytes, MAX_OUTPUT
+from maru_lang.services.extraction import source_bytes, source_stat, MAX_OUTPUT
 from maru_lang.services.document_formats import is_extractable, IMAGE_EXTENSIONS
 
 
@@ -17,16 +17,40 @@ def pointer_path(cache, storage_id, root, path):
     return cache / storage_id / 'sources' / (hashlib.sha256(identity.encode()).hexdigest() + '.json')
 
 
-def publish_pointer(cache, storage_id, root, path, key):
+def publish_pointer(cache, storage_id, root, path, key, *, size=None, modified_at_ns=None):
+    """Record which immutable cache entry belongs to the current source version.
+
+    ``size``/``modified_at_ns`` come from the extraction read. They let later
+    lookups detect staleness with a single ``stat`` instead of hashing the file.
+    """
     target = pointer_path(cache, storage_id, root, path)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    entry = {'cache_key': key}
+    if size is not None and modified_at_ns is not None:
+        entry['size'] = int(size)
+        entry['modified_at_ns'] = int(modified_at_ns)
     fd, tmp = tempfile.mkstemp(dir=target.parent)
     try:
         with os.fdopen(fd, 'w') as f:
-            json.dump({'cache_key': key}, f)
+            json.dump(entry, f)
         os.replace(tmp, target)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def _source_matches(pointer, manifest, root, path, cache, storage_id, key):
+    """Check the cheap identity first, falling back to a one-time hash upgrade."""
+    if 'size' in pointer and 'modified_at_ns' in pointer:
+        current = source_stat(root, path)
+        return (current.st_size, current.st_mtime_ns) == (
+            int(pointer['size']), int(pointer['modified_at_ns']))
+    raw, info = source_bytes(root, path)
+    if hashlib.sha256(raw).hexdigest() != manifest['source_sha256']:
+        return False
+    # Legacy pointer: remember the source identity for subsequent lookups.
+    publish_pointer(cache, storage_id, root, path, key,
+                    size=info.st_size, modified_at_ns=info.st_mtime_ns)
+    return True
 
 
 def lookup(cache, storage_id, root, path):
@@ -38,12 +62,13 @@ def lookup(cache, storage_id, root, path):
     if not pointer.exists():
         return {'status': 'not_extracted'}, None
     try:
-        key = json.loads(pointer.read_text())['cache_key']
+        pointer_data = json.loads(pointer.read_text())
+        key = pointer_data['cache_key']
         if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
             raise ValueError('Invalid key')
         directory = cache / storage_id / key
         manifest = json.loads((directory / 'manifest.json').read_text())
-        if hashlib.sha256(source_bytes(root, path)).hexdigest() != manifest['source_sha256']:
+        if not _source_matches(pointer_data, manifest, root, path, cache, storage_id, key):
             return {'status': 'stale'}, None
         content = directory / 'content.md'
         if content.stat().st_size > MAX_OUTPUT:

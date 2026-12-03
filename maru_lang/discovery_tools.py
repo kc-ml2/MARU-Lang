@@ -13,6 +13,77 @@ from maru_lang.services.file_content import read_content, RESPONSE_CONTENT_LIMIT
 from maru_lang.services.extraction_cache import cache_root, lookup
 
 
+def _forbid_extra_arguments(server, names) -> None:
+    """Reject unknown tool arguments instead of silently ignoring them."""
+    for name in names:
+        tool = server._tool_manager.get_tool(name)
+        model = tool.fn_metadata.arg_model
+        model.model_config['extra'] = 'forbid'
+        model.model_rebuild(force=True)
+        tool.parameters = model.model_json_schema()
+
+
+def _validate_find_arguments(*, query, file_path, storage_id, cursor, path, search_in,
+                             case_sensitive, include_globs, exclude_globs, extensions,
+                             modified_from, modified_before, min_size_bytes,
+                             max_size_bytes, max_results) -> None:
+    """Reject ambiguous or unbounded find_storage requests before any I/O."""
+    if (query is None) == (file_path is None):
+        raise ValueError('Provide exactly one of query or file_path')
+    if query is not None and (not query or len(query) > 1024):
+        raise ValueError('query must be 1..1024 characters')
+    if not 1 <= max_results <= 200:
+        raise ValueError('max_results must be 1..200')
+    if file_path is not None and (not storage_id or not file_path or path != '.' or
+            search_in != 'both' or case_sensitive or include_globs or exclude_globs or
+            any(x is not None for x in (extensions, modified_from, modified_before,
+                                        min_size_bytes, max_size_bytes))):
+        raise ValueError('Exact file_path requires storage_id and no search/filter options')
+    if cursor and (not storage_id or file_path is not None):
+        raise ValueError('cursor requires storage_id and query mode')
+    if storage_id is None and path != '.':
+        raise ValueError('Select a storage_id before specifying path')
+
+
+async def _attach_content(entries, *, root, cache, storage_id, remaining):
+    """Attach all-or-nothing text, falling back to prepared extraction caches."""
+    for entry in entries:
+        entry['content'], used = await asyncio.to_thread(
+            read_content, root, entry, remaining)
+        if entry['content']['status'] == 'unsupported':
+            state, cached = await asyncio.to_thread(
+                lookup, cache, storage_id, root, entry['path'])
+            entry['content'] = {**state, 'source': 'extracted_text'}
+            if state['status'] in ('ready', 'no_text') and cached is not None:
+                size = cached.stat().st_size
+                if size > FILE_CONTENT_LIMIT:
+                    entry['content']['status'] = 'too_large'
+                elif size > remaining:
+                    entry['content']['status'] = 'response_budget_exceeded'
+                else:
+                    text = await asyncio.to_thread(cached.read_text, encoding='utf-8')
+                    entry['content'].update(status='complete', text=text, size_bytes=size)
+                    used = size
+        remaining -= used
+    return remaining
+
+
+async def _attach_downloads(entries, *, context, user, team_id, storage_id, root):
+    """Attach a short-lived URL per file, reusing one authorized storage root."""
+    for entry in entries:
+        try:
+            link = await create_download_url(
+                context, requester=user, team_id=team_id, storage_id=storage_id,
+                path=entry['path'], root=root)
+            if (entry['size'], entry['modified_at_ns']) != (link['size'], link['modified_at_ns']):
+                entry['download'] = {'status': 'unavailable', 'reason': 'file_changed'}
+            else:
+                entry['download'] = {'status': 'ready', 'url': link['url'],
+                                      'expires_at': link['url_expires_at']}
+        except (OSError, ValueError, PermissionError) as exc:
+            entry['download'] = {'status': 'unavailable', 'reason': type(exc).__name__}
+
+
 def register_discovery_tools(server, context):
     async def _request_user():
         from maru_lang.mcp_server import _request_user as authenticate
@@ -93,29 +164,22 @@ def register_discovery_tools(server, context):
                            include_globs: list[str] | None = None,
                            exclude_globs: list[str] | None = None,
                            max_results: int = 50) -> dict[str, object]:
-        if (query is None) == (file_path is None):
-            raise ValueError('Provide exactly one of query or file_path')
-        if query is not None and (not query or len(query) > 1024):
-            raise ValueError('query must be 1..1024 characters')
-        if not 1 <= max_results <= 200:
-            raise ValueError('max_results must be 1..200')
+        _validate_find_arguments(
+            query=query, file_path=file_path, storage_id=storage_id, cursor=cursor,
+            path=path, search_in=search_in, case_sensitive=case_sensitive,
+            include_globs=include_globs, exclude_globs=exclude_globs,
+            extensions=extensions, modified_from=modified_from,
+            modified_before=modified_before, min_size_bytes=min_size_bytes,
+            max_size_bytes=max_size_bytes, max_results=max_results)
         filters = validate_filters(extensions, modified_from, modified_before,
                                    min_size_bytes, max_size_bytes)
-        if file_path is not None and (not storage_id or not file_path or path != '.' or
-                search_in != 'both' or case_sensitive or include_globs or exclude_globs or
-                any(x is not None for x in (extensions, modified_from, modified_before,
-                                            min_size_bytes, max_size_bytes))):
-            raise ValueError('Exact file_path requires storage_id and no search/filter options')
-        if cursor and (not storage_id or file_path is not None):
-            raise ValueError('cursor requires storage_id and query mode')
-        if storage_id is None and path != '.':
-            raise ValueError('Select a storage_id before specifying path')
         user = await _request_user()
         grants = ([(storage_id, await select_storage(user, storage_id))] if storage_id else
                   list((await accessible_storages(user)).items()))
         rows, scopes = [], []
         content_remaining = RESPONSE_CONTENT_LIMIT
         truncated = False
+        cache = cache_root(context.settings.filesystem_root)
         # Bound total work across storages; report skipped storages explicitly.
         for index, (sid, (storage, team_id)) in enumerate(grants):
             scope = {'storage_id': sid, 'storage_name': storage.name}
@@ -136,38 +200,16 @@ def register_discovery_tools(server, context):
                         search_in=search_in, path=path, case_sensitive=case_sensitive,
                         include_globs=include_globs, exclude_globs=exclude_globs,
                         max_results=max_results-len(rows), filters=filters,
-                        extraction_root=cache_root(context.settings.filesystem_root), storage_id=sid, cursor=cursor)
+                        extraction_root=cache, storage_id=sid, cursor=cursor)
                 for entry in result['results']:
                     entry['matches'] = [{k: match[k] for k in ('line', 'byte_column', 'location_source') if k in match}
                                         for match in entry.get('matches', [])]
-                    if include_content:
-                        entry['content'], used = await asyncio.to_thread(
-                            read_content, root, entry, content_remaining)
-                        if entry['content']['status'] == 'unsupported':
-                            state, cached = await asyncio.to_thread(lookup,
-                                cache_root(context.settings.filesystem_root), sid, root, entry['path'])
-                            entry['content'] = {**state, 'source': 'extracted_text'}
-                            if state['status'] in ('ready', 'no_text') and cached is not None:
-                                size = cached.stat().st_size
-                                if size > FILE_CONTENT_LIMIT:
-                                    entry['content']['status'] = 'too_large'
-                                elif size > content_remaining:
-                                    entry['content']['status'] = 'response_budget_exceeded'
-                                else:
-                                    text = await asyncio.to_thread(cached.read_text, encoding='utf-8')
-                                    entry['content'].update(status='complete', text=text, size_bytes=size)
-                                    used = size
-                        content_remaining -= used
-                    try:
-                        link = await create_download_url(context, requester=user, team_id=team_id,
-                            storage_id=sid, path=entry['path'])
-                        if (entry['size'], entry['modified_at_ns']) != (link['size'], link['modified_at_ns']):
-                            entry['download'] = {'status': 'unavailable', 'reason': 'file_changed'}
-                        else:
-                            entry['download'] = {'status': 'ready', 'url': link['url'],
-                                                  'expires_at': link['url_expires_at']}
-                    except (OSError, ValueError, PermissionError) as exc:
-                        entry['download'] = {'status': 'unavailable', 'reason': type(exc).__name__}
+                if include_content:
+                    content_remaining = await _attach_content(
+                        result['results'], root=root, cache=cache,
+                        storage_id=sid, remaining=content_remaining)
+                await _attach_downloads(result['results'], context=context, user=user,
+                                        team_id=team_id, storage_id=sid, root=root)
                 rows.extend({**r, **scope} for r in result['results'])
                 truncated |= result['truncated']
                 scopes.append({**scope, 'status': 'partial' if result['truncated'] else 'searched',
@@ -181,10 +223,5 @@ def register_discovery_tools(server, context):
         return {'result_kind': 'entries', 'results': rows, 'truncated': truncated, 'partial': truncated,
                 'search_in': search_in, 'storages': scopes}
 
-    for name in ('browse_storage', 'find_storage'):
-        tool = server._tool_manager.get_tool(name)
-        model = tool.fn_metadata.arg_model
-        model.model_config['extra'] = 'forbid'
-        model.model_rebuild(force=True)
-        tool.parameters = model.model_json_schema()
+    _forbid_extra_arguments(server, ('browse_storage', 'find_storage'))
     return server

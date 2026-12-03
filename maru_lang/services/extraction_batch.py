@@ -35,7 +35,9 @@ def process_storage(settings, storage, package, *, dry_run=False, ocr=False):
             counts[result['status']] += 1
             reused += int(result.get('reused', False))
             if result['status'] in ('ready', 'no_text', 'needs_ocr') and 'cache_key' in result:
-                publish_pointer(cache, storage.id, root, path, result['cache_key'])
+                publish_pointer(cache, storage.id, root, path, result['cache_key'],
+                                size=result.get('source_size'),
+                                modified_at_ns=result.get('source_modified_at_ns'))
         except Exception as exc:
             counts['failed'] += 1
             # Never emit parser output or raw exception messages.

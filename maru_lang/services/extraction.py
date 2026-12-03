@@ -34,7 +34,8 @@ def run_parser(command, *, cwd, env, timeout=PARSER_TIMEOUT_SECONDS):
             raise
 
 
-def source_bytes(root: Path, path: str):
+def _open_source(root: Path, path: str):
+    """Open a storage-relative regular file without following symlinks."""
     relative = PurePosixPath(path)
     if relative.is_absolute() or '..' in relative.parts or not relative.parts:
         raise ValueError('Expected a storage-relative file path')
@@ -45,18 +46,32 @@ def source_bytes(root: Path, path: str):
             os.close(fd)
             fd = child
         file_fd = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-        with os.fdopen(file_fd, 'rb') as stream:
-            before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_SOURCE:
-                raise ValueError('Source must be a regular file of at most 32 MiB')
-            raw = stream.read(MAX_SOURCE + 1)
-            after = os.fstat(stream.fileno())
-            if len(raw) > MAX_SOURCE or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-                    after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                raise ValueError('Source changed during read')
-            return raw
     finally:
         os.close(fd)
+    return os.fdopen(file_fd, 'rb')
+
+
+def source_stat(root: Path, path: str) -> os.stat_result:
+    """Stat a source file safely; cheap enough to run on every cache lookup."""
+    with _open_source(root, path) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Source must be a regular file')
+        return info
+
+
+def source_bytes(root: Path, path: str) -> tuple[bytes, os.stat_result]:
+    """Read a source file once and return its validated stat identity."""
+    with _open_source(root, path) as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_SOURCE:
+            raise ValueError('Source must be a regular file of at most 32 MiB')
+        raw = stream.read(MAX_SOURCE + 1)
+        after = os.fstat(stream.fileno())
+        if len(raw) > MAX_SOURCE or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError('Source changed during read')
+        return raw, before
 
 
 def extract(root: Path, storage_id: str, path: str, cache_root: Path, package_root: Path,
@@ -93,7 +108,7 @@ def extract(root: Path, storage_id: str, path: str, cache_root: Path, package_ro
                 model_hashes[model.relative_to(model_root).as_posix()] = hashlib.sha256(model.read_bytes()).hexdigest()
         if not model_hashes:
             raise ValueError('Prepare OCR models before offline extraction')
-    raw = source_bytes(root, path)
+    raw, source = source_bytes(root, path)
     source_hash = hashlib.sha256(raw).hexdigest()
     adapter = Path(__file__).with_name('extract_kordoc.mjs')
     runtime_versions = {}
@@ -113,7 +128,9 @@ def extract(root: Path, storage_id: str, path: str, cache_root: Path, package_ro
     if final.exists():
         manifest = json.loads((final / 'manifest.json').read_text())
         if 'OCR_FAILED' not in manifest.get('warnings', []):
-            return {'cache_key': key, 'status': manifest['status'], 'reused': True}
+            return {'cache_key': key, 'status': manifest['status'], 'reused': True,
+                    'source_size': source.st_size,
+                    'source_modified_at_ns': source.st_mtime_ns}
         # Failed OCR must not poison the immutable successful cache namespace.
         import shutil
         shutil.rmtree(final)
@@ -159,4 +176,6 @@ def extract(root: Path, storage_id: str, path: str, cache_root: Path, package_ro
             os.rename(temp, final)
         except FileExistsError:
             pass
-    return {'cache_key': key, 'status': manifest['status'], 'reused': False}
+    return {'cache_key': key, 'status': manifest['status'], 'reused': False,
+            'source_size': source.st_size,
+            'source_modified_at_ns': source.st_mtime_ns}

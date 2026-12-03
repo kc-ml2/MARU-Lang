@@ -48,8 +48,11 @@ keyed by storage ID, resolved source root and relative path. No DB mapping is ne
 for this pilot. find_storage searches ready PDF/DOCX/XLS/XLSX/HWP/HWPX/HWPML caches and returns original
 paths; location_source=extracted_text marks cache line numbers (not PDF pages).
 include_content=true returns complete extracted Markdown under the existing limits.
-Original hashes and cached content hashes are verified before use; stale/missing
-caches are excluded and reported in extraction_statuses. Eligible candidates
+Cached content hashes are always verified. Source freshness uses the size and
+mtime recorded at extraction, so lookups avoid re-reading every source; legacy
+pointers are verified by SHA-256 once and then upgraded. A same-size rewrite that
+also restores the original mtime is not detected. Stale/missing caches are
+excluded and reported in extraction_statuses. Eligible candidates
 are enumerated without a fixed count cap. Search uses 128-path batches with a
 20-second admission budget; each ripgrep process retains its own timeout. Partial
 searches return a per-storage path cursor; validated cache paths are searched per batch. Identical

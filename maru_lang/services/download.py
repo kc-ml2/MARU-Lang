@@ -30,11 +30,16 @@ async def create_download_url(
     storage_id: str,
     path: str,
     expires_in_seconds: int | None = None,
+    root: Path | None = None,
 ) -> dict[str, object]:
     """Issue a URL whose permission to start a download expires shortly.
 
     Expiration is checked when an HTTP download request begins; it is not a
     transfer timeout and does not interrupt a response already in progress.
+
+    ``root`` may only be the result of ``authorized_storage_root`` for the same
+    requester, team and storage. Batch callers pass it to avoid repeating the
+    authorization queries for every file; a download still re-checks access.
     """
     lifetime = (
         context.settings.download_url_expire_seconds
@@ -44,12 +49,13 @@ async def create_download_url(
     if not 30 <= lifetime <= 900:
         raise ValueError("expires_in_seconds must be between 30 and 900")
 
-    root = await authorized_storage_root(
-        context.settings.filesystem_root,
-        team_id=team_id,
-        storage_id=storage_id,
-        requester=requester,
-    )
+    if root is None:
+        root = await authorized_storage_root(
+            context.settings.filesystem_root,
+            team_id=team_id,
+            storage_id=storage_id,
+            requester=requester,
+        )
     target = _regular_file(root, path)
     stat = target.stat()
     relative_path = target.relative_to(root).as_posix()
