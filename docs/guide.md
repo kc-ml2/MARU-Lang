@@ -24,9 +24,10 @@ sudo apt-get install -y ripgrep
 
 ## 2. Start PostgreSQL
 
-Copy `.env.example` to `.env` and configure the database password, database URL,
-and signing key. `openssl rand -hex 32` generates a URL-safe secret.
-`compose.yml` reads these values from the private `.env` file.
+Copy `.env.example` to `.env` and set the PostgreSQL password used by the
+Compose container. MARU's own settings (database URL, signing key, filesystem
+root) live in `config.yaml`, not in `.env`. `openssl rand -hex 32` generates a
+URL-safe secret.
 
 ```bash
 cp .env.example .env
@@ -183,6 +184,13 @@ original files**. These commands are trusted local operator operations, not MCP
 team-admin privileges. Restrict server credentials and serialize provisioning and
 storage registration/sharing operations; there is no external-path allowlist.
 
+Periodically trim operational telemetry (see [audit](audit.md)):
+
+```bash
+maru admin prune-audit --days 30 --dry-run
+maru admin prune-audit --days 30
+```
+
 ## Deployment checklist
 
 - Put an **HTTPS reverse proxy** in front of MARU for non-local use. Set
@@ -239,15 +247,18 @@ not creation time, frontmatter or original Notion edit dates. A missing storage_
 searches accessible storages with a bounded work budget; skipped/error scopes are
 reported. Literal query text needs no glob wildcards. Filename matching normalizes
 Unicode; content matching does not. Supported text extensions are returned in
-content_scope; PDF/Office extraction and OCR are not supported. Frontmatter is raw
-text, not a special indexed field. Results include matched_in and match locations,
+content_scope. PDF/DOCX/XLS/XLSX/HWP/HWPX/HWPML content is searched only through
+operator-prepared extraction caches; a search never starts extraction or OCR.
+Frontmatter is raw text, not a special indexed field. Results include matched_in and match locations,
 not excerpts. include_content=true returns complete supported UTF-8 text in content.text,
 with content.source=original_text. It also works with file_path. Limits are 256 KiB
 per file and 1 MiB of raw text per response (JSON escaping can increase wire size).
 Text is never partially returned: check content.status for complete, too_large,
 response_budget_exceeded, unsupported, unsupported_encoding, binary, file_changed,
-or unavailable. Raw Markdown includes frontmatter. PDF/Office extraction is not yet
-implemented. Content is not saved in audit summaries or search diagnostics.
+or unavailable. Raw Markdown includes frontmatter. Extracted document matches set
+location_source=extracted_text and report extraction_statuses; cached OCR may
+misrecognize text, so check ocr_low_confidence. Content is not saved in audit
+summaries or search diagnostics.
 max_results limits files, with at most three match locations per file. Additional
 matches set matches_truncated on that file without consuming other files' slots.
 byte_column refers to the original line. Content extension
@@ -259,7 +270,8 @@ The old frontmatter database tables and operator command are retained but unused
 
 **Search:** ripgrep is required; no fallback exists. Searches are path-sorted,
 include hidden files, ignore repository/ambient rg configuration, and do not
-follow symlinks. Regex uses Rust regex syntax. `/health` reports the rg version.
+follow symlinks. Regex uses Rust regex syntax. `/health` reports the search
+backend (ripgrep) without disclosing its version.
 Search results contain `path`, `line`, `byte_column`, and `text`.
 
 - Output is streamed with a 10-second deadline and an 8 MiB stdout/stderr budget.
@@ -299,7 +311,8 @@ them from public logs. They are separate from API tokens.
 - OTP/login/refresh endpoints and JWT user authentication have been removed. Start
   the updated server, then use `maru token issue` for existing users. Remove old
   salt and access/refresh lifetime keys from YAML; keep the download signing key.
-- Startup creates missing tables but is not a general schema migration system.
+- Startup creates missing tables and applies missing one-time constraints, but is
+  not a general schema migration system. Read-only CLI commands never run DDL.
   Legacy authentication tables are not automatically dropped. Back up before upgrades.
 - Do not use a PostgreSQL 16 data volume with image 17 directly; use a supported
   upgrade or backup/restore procedure.
