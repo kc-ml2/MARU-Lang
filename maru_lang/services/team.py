@@ -127,8 +127,15 @@ async def create_team(
         await ensure_default_source_storage(root, team)
         await TeamMember.create(user=creator, team=team, role=TeamRole.ADMIN)
     except Exception:
-        # Filesystem provisioning is part of team creation. Do not leave a DB
-        # team that has no usable source space when it fails.
+        # Filesystem provisioning is part of team creation. Remove owned
+        # storages first: the owner FK is RESTRICT, so deleting the team alone
+        # would fail and leave a half-created team behind.
+        from maru_lang.utils.file_storage import remove_source_storage
+        for storage in await SourceStorage.filter(
+            owner_type=StorageOwnerType.TEAM, owner_team_id=team.id
+        ):
+            await asyncio.to_thread(remove_source_storage, root, storage.id)
+            await storage.delete()
         await team.delete()
         raise
     return team
