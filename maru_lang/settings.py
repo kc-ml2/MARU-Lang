@@ -11,8 +11,10 @@ from urllib.parse import urlparse
 class Settings:
     """Process configuration loaded once at the application boundary."""
 
-    database_url: str
-    secret_key: str
+    # Credentials are excluded from repr so logging a Settings object never
+    # writes the database password or signing key.
+    database_url: str = field(repr=False)
+    secret_key: str = field(repr=False)
     filesystem_root: Path
     public_url: str = "http://localhost:8000"
     download_url_expire_seconds: int = 300
@@ -22,7 +24,7 @@ class Settings:
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
-    smtp_password: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
     email_template_dir: Path | None = None
     kordoc_package: Path | None = None
     provisioning_key: str | None = field(default=None, repr=False)

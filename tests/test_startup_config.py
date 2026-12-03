@@ -70,3 +70,17 @@ class DatabaseContextTests(unittest.IsolatedAsyncioTestCase):
         context.db.assert_called_once_with('default')
         context.generate_schemas.assert_awaited_once()
         connection.execute_script.assert_awaited_once()
+
+class SettingsReprTests(unittest.TestCase):
+    def test_repr_never_contains_credentials(self):
+        settings = Settings(
+            database_url='postgresql://maru:db-password@localhost/maru',
+            secret_key='s' * 32,
+            filesystem_root=Path('/tmp/maru'),
+            smtp_password='mail-password',
+        )
+        text = repr(settings)
+        self.assertNotIn('db-password', text)
+        self.assertNotIn('s' * 32, text)
+        self.assertNotIn('mail-password', text)
+        self.assertIn('filesystem_root', text)
