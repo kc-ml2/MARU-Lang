@@ -79,8 +79,9 @@ Set extraction.kordoc_package in YAML. Use `maru admin extract-storage --all
 to process sequentially. Replace --all with --storage-id ID for one storage.
 OCR applies only to PDFs that need it; standalone images still report needs_ocr.
 One file failure does not abort other files. A nonblocking cache-root flock prevents
-overlapping batches. Batch extraction enumerates all candidates without a fixed count cap; enumeration
-timeouts fail that storage explicitly instead of silently truncating it.
+overlapping batches. Batch extraction enumerates candidates up to a 100,000-file
+cap; reaching it sets truncated and logs extraction_candidate_budget_reached
+instead of failing silently. Enumeration timeouts fail that storage explicitly.
 Cache publication is atomic and visible to subsequent requests without server restart.
 
 Current host runs maru-extract.timer every six hours (00/06/12/18 UTC plus up to

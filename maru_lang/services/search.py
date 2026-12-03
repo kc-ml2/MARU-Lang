@@ -17,6 +17,25 @@ from maru_lang.services.search_process import OutputLimitReached, records
 
 SearchMode = Literal["literal", "regex"]
 
+# Keep each ripgrep invocation well below the platform argv limit when a
+# text-only search passes thousands of candidate paths as explicit targets.
+ARGV_TARGET_BUDGET = 64 * 1024
+
+
+def target_chunks(targets: Sequence[str], budget: int = ARGV_TARGET_BUDGET):
+    """Split explicit targets so one command line stays bounded."""
+    chunk: list[str] = []
+    size = 0
+    for target in targets:
+        length = len(target.encode("utf-8")) + 1
+        if chunk and size + length > budget:
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(target)
+        size += length
+    if chunk:
+        yield chunk
+
 
 @dataclass(frozen=True, slots=True)
 class TextMatch:
@@ -218,50 +237,53 @@ class RipgrepSearch:
                 arguments.extend(("--glob", glob))
             for glob in exclude_globs:
                 arguments.extend(("--glob", f"!{glob}"))
-        arguments.extend(("--", pattern, *targets))
         prefix = search_root.relative_to(storage_root)
         matches: list[TextMatch] = []
         file_counts: dict[str, int] = {}
         omitted_paths: set[str] = set()
         result_bytes = 0
         truncated = False
-        try:
-            with closing(self._records(search_root, arguments, b"\n")) as output:
-                for output_line in output:
-                    event = json.loads(output_line)
-                    if event.get("type") != "match":
-                        continue
-                    data = event["data"]
-                    try:
-                        path_text = self._json_text(data["path"], errors="strict")
-                    except UnicodeDecodeError:
-                        continue
-                    relative = PurePosixPath(path_text.removeprefix("./"))
-                    full_path = (PurePosixPath(prefix.as_posix()) / relative).as_posix()
-                    if max_files is not None and full_path not in file_counts:
-                        if len(file_counts) == max_files:
-                            truncated = True
+        for chunk in target_chunks(targets):
+            try:
+                with closing(self._records(search_root, [*arguments, "--", pattern, *chunk],
+                                           b"\n")) as output:
+                    for output_line in output:
+                        event = json.loads(output_line)
+                        if event.get("type") != "match":
+                            continue
+                        data = event["data"]
+                        try:
+                            path_text = self._json_text(data["path"], errors="strict")
+                        except UnicodeDecodeError:
+                            continue
+                        relative = PurePosixPath(path_text.removeprefix("./"))
+                        full_path = (PurePosixPath(prefix.as_posix()) / relative).as_posix()
+                        if max_files is not None and full_path not in file_counts:
+                            if len(file_counts) == max_files:
+                                truncated = True
+                                break
+                            file_counts[full_path] = 0
+                        text = self._json_text(data["lines"], errors="replace").rstrip("\r\n")
+                        for submatch in data["submatches"]:
+                            if max_files is not None and file_counts[full_path] >= matches_per_file:
+                                omitted_paths.add(full_path)
+                                break
+                            match_bytes = len(full_path.encode("utf-8")) + len(text.encode("utf-8")) + 128
+                            if (max_files is None and len(matches) == max_results) or result_bytes + match_bytes > self.max_output_bytes:
+                                truncated = True
+                                break
+                            result_bytes += match_bytes
+                            if max_files is not None:
+                                file_counts[full_path] += 1
+                            matches.append(TextMatch(
+                                full_path, data["line_number"], submatch["start"] + 1, text,
+                            ))
+                        if truncated:
                             break
-                        file_counts[full_path] = 0
-                    text = self._json_text(data["lines"], errors="replace").rstrip("\r\n")
-                    for submatch in data["submatches"]:
-                        if max_files is not None and file_counts[full_path] >= matches_per_file:
-                            omitted_paths.add(full_path)
-                            break
-                        match_bytes = len(full_path.encode("utf-8")) + len(text.encode("utf-8")) + 128
-                        if (max_files is None and len(matches) == max_results) or result_bytes + match_bytes > self.max_output_bytes:
-                            truncated = True
-                            break
-                        result_bytes += match_bytes
-                        if max_files is not None:
-                            file_counts[full_path] += 1
-                        matches.append(TextMatch(
-                            full_path, data["line_number"], submatch["start"] + 1, text,
-                        ))
-                    if truncated:
-                        break
-        except OutputLimitReached:
-            truncated = True
+            except OutputLimitReached:
+                truncated = True
+            if truncated:
+                break
         return SearchResult(
             self.name, tuple({**asdict(match), **(
                 {"matches_truncated": True} if match.path in omitted_paths else {}

@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 from unittest.mock import patch
 
-from maru_lang.services.search import RipgrepSearch
+from maru_lang.services.search import RipgrepSearch, target_chunks
 
 
 @unittest.skipUnless(shutil.which("rg"), "ripgrep is required for search tests")
@@ -138,6 +138,34 @@ class RipgrepSearchTests(unittest.TestCase):
         (self.root / "docs" / "Report.txt").write_text("report")
         for pattern in ("report", "*docs*"):
             self.assertFalse(self.search.find_files(self.root, name_glob=pattern).results)
+
+    def test_target_chunks_bound_one_command_line(self):
+        targets = [f"docs/{i:05}-{'x' * 30}.md" for i in range(200)]
+        chunks = list(target_chunks(targets, budget=512))
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual([t for chunk in chunks for t in chunk], targets)
+        for chunk in chunks:
+            self.assertLessEqual(len(" ".join(chunk).encode()), 512 + 64)
+
+    def test_text_search_keeps_all_candidate_targets(self):
+        for i in range(60):
+            (self.root / "docs" / f"f{i:03}.md").write_text(f"needle {i}\n")
+        candidates = [f"docs/f{i:03}.md" for i in range(60)]
+        result = self.search.search_text(
+            self.root, "needle", text_only=True, candidate_paths=candidates,
+            max_files=100, matches_per_file=1)
+        self.assertEqual(len({m["path"] for m in result.results}), 60)
+        self.assertFalse(result.truncated)
+
+        # Force several bounded ripgrep invocations and confirm they aggregate.
+        with patch("maru_lang.services.search.target_chunks",
+                   side_effect=lambda targets: target_chunks(targets, budget=256)):
+            split = self.search.search_text(
+                self.root, "needle", text_only=True, candidate_paths=candidates,
+                max_files=100, matches_per_file=1)
+        self.assertEqual([m["path"] for m in split.results],
+                         [m["path"] for m in result.results])
+        self.assertFalse(split.truncated)
 
     def test_missing_executable_fails_fast(self):
         with patch("maru_lang.services.search.shutil.which", return_value=None):

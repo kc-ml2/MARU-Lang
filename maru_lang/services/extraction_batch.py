@@ -13,6 +13,10 @@ from maru_lang.services.extraction_cache import cache_root, publish_pointer
 from maru_lang.services.search import RipgrepSearch
 from maru_lang.utils.file_storage import get_storage_dir
 
+# Bound one operator batch without keeping every path of a huge storage in
+# memory. The cap matches the metadata index budget and is reported, not hidden.
+MAX_CANDIDATES = 100_000
+
 
 def process_storage(settings, storage, package, *, dry_run=False, ocr=False):
     root = get_storage_dir(settings.filesystem_root, storage).resolve(strict=True)
@@ -20,8 +24,19 @@ def process_storage(settings, storage, package, *, dry_run=False, ocr=False):
     # The enclosing shared root must never expose internal cache files.
     if root == cache or root in cache.parents or cache in root.parents:
         raise ValueError('Source overlaps extraction cache')
+    paths = []
+    truncated = False
     with closing(RipgrepSearch(settings.ripgrep_path).iter_files(root)) as candidates:
-        paths = [path for path in candidates if is_extractable(path)]
+        for path in candidates:
+            if not is_extractable(path):
+                continue
+            if len(paths) >= MAX_CANDIDATES:
+                truncated = True
+                print(json.dumps({'event': 'extraction_candidate_budget_reached',
+                                  'storage_id': storage.id, 'limit': MAX_CANDIDATES}),
+                      flush=True)
+                break
+            paths.append(path)
     counts = Counter()
     reused = 0
     for path in paths:
@@ -44,7 +59,7 @@ def process_storage(settings, storage, package, *, dry_run=False, ocr=False):
             print(json.dumps({'event': 'extraction_file_failed', 'storage_id': storage.id,
                               'error_type': type(exc).__name__}), flush=True)
     return {'storage_id': storage.id, 'name': storage.name, 'candidate_count': len(paths),
-            'statuses': dict(counts), 'reused': reused, 'truncated': False}
+            'statuses': dict(counts), 'reused': reused, 'truncated': truncated}
 
 
 async def extract_storages(settings, storages, package, *, dry_run=False, ocr=False):
