@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from importlib.metadata import PackageNotFoundError, version as package_version
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from maru_lang.services.onboarding import onboarding_document
 
@@ -55,29 +55,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp_server.session_manager.run():
                 yield
 
+    try:
+        app_version = package_version("maru-lang")
+    except PackageNotFoundError:  # running from a source tree without install
+        app_version = "0.0.0"
     app = FastAPI(
         title="MaruLang API",
         description="A deterministic, team-scoped filesystem access layer for AI agents",
-        version="1.0.0",
+        version=app_version,
         lifespan=lifespan,
     )
     app.state.context = context
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     @app.get("/health")
     async def health_check():
+        # Unauthenticated: report readiness without disclosing tool versions.
         return {
             "status": "ok",
             "filesystem_search": {
                 "backend": context.search.name,
-                "version": context.search.version,
                 "regex_supported": True,
             },
         }
