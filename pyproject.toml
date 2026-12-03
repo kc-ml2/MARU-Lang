@@ -31,6 +31,13 @@ dependencies = [
     "mcp>=1.28.0,<2.0",
 ]
 
+[project.optional-dependencies]
+# Test suite dependencies (also installed transitively by mcp/tortoise-orm).
+dev = [
+    "httpx>=0.28,<1.0",
+    "aiosqlite>=0.22,<1.0",
+]
+
 [project.scripts]
 maru = "maru_lang.cli:main"
 
